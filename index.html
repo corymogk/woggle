@@ -211,6 +211,7 @@
       including diagonally. A cell can only be used once per word. Scoring:
       3–4 letters = 1 point; 5 = 2; 6 = 3; 7 = 5; 8+ = 11.
       Every board has a connected path spelling a common eight-letter word.
+      That path starts in a random position and can change direction.
     </p>
   </main>
 
@@ -264,6 +265,63 @@
         };
       }
 
+      function shuffle(items, random) {
+        for (let i = items.length - 1; i > 0; i--) {
+          const j = Math.floor(random() * (i + 1));
+          [items[i], items[j]] = [items[j], items[i]];
+        }
+        return items;
+      }
+
+      function findRandomEightCellPath(random) {
+        const starts = shuffle(
+          Array.from({ length: 16 }, (_, index) => index),
+          random
+        );
+
+        function search(currentPath) {
+          if (currentPath.length === 8) return currentPath;
+
+          const current = currentPath[currentPath.length - 1];
+          const row = Math.floor(current / 4);
+          const col = current % 4;
+          const neighbors = [];
+
+          for (let rowOffset = -1; rowOffset <= 1; rowOffset++) {
+            for (let colOffset = -1; colOffset <= 1; colOffset++) {
+              if (rowOffset === 0 && colOffset === 0) continue;
+
+              const nextRow = row + rowOffset;
+              const nextCol = col + colOffset;
+
+              if (nextRow < 0 || nextRow > 3 || nextCol < 0 || nextCol > 3) {
+                continue;
+              }
+
+              const next = nextRow * 4 + nextCol;
+              if (!currentPath.includes(next)) neighbors.push(next);
+            }
+          }
+
+          shuffle(neighbors, random);
+
+          for (const next of neighbors) {
+            const result = search([...currentPath, next]);
+            if (result) return result;
+          }
+
+          return null;
+        }
+
+        for (const start of starts) {
+          const result = search([start]);
+          if (result) return result;
+        }
+
+        // A 4x4 board always has an eight-cell path; this is a safety fallback.
+        return [0, 1, 2, 3, 7, 6, 5, 4];
+      }
+
       async function getCommonEightLetterWord(random) {
         try {
           const response = await fetch(
@@ -294,7 +352,6 @@
 
           if (!candidates.length) throw new Error("No suitable words found");
 
-          // Frequency-weighted selection favors common words while allowing variety.
           const totalWeight = candidates.reduce(
             (sum, item) => sum + Math.sqrt(item.frequency),
             0
@@ -309,7 +366,6 @@
 
           return candidates[candidates.length - 1].word;
         } catch {
-          // Small offline fallback; the normal online path uses the live word list.
           const fallbackWords = ["RAINBOWS", "SUNSHINE", "NOTEBOOK"];
           return fallbackWords[Math.floor(random() * fallbackWords.length)];
         }
@@ -317,9 +373,14 @@
 
       async function makeBoard(sharedWord) {
         const random = createSeededRandom(seedNow);
+        const validSharedWord =
+          /^[A-Za-z]{8}$/.test(sharedWord || "") &&
+          !sharedWord.toUpperCase().includes("Q");
 
-        if (/^[A-Za-z]{8}$/.test(sharedWord || "") &&
-            !sharedWord.toUpperCase().includes("Q")) {
+        if (validSharedWord) {
+          // Consume the same random draw used for selecting the online word,
+          // so the shared seed also recreates the same tiles and path.
+          random();
           secretWord = sharedWord.toUpperCase();
         } else {
           secretWord = await getCommonEightLetterWord(random);
@@ -330,17 +391,21 @@
           () => letters[Math.floor(random() * letters.length)]
         );
 
-        // Put the selected eight-letter word along a connected path.
-        const pathCells = [0, 1, 2, 3, 7, 6, 5, 4];
+        const wordPath = findRandomEightCellPath(random);
 
-        pathCells.forEach((cell, index) => {
+        wordPath.forEach((cell, index) => {
           board[cell] = secretWord[index];
         });
 
         // A QU tile is uncommon: at most one, with a 1-in-16 chance.
         if (random() < 1 / 16) {
-          const otherCells = Array.from({ length: 8 }, (_, i) => i + 8);
-          const cell = otherCells[Math.floor(random() * otherCells.length)];
+          const remainingCells = Array.from(
+            { length: 16 },
+            (_, index) => index
+          ).filter(cell => !wordPath.includes(cell));
+
+          const cell =
+            remainingCells[Math.floor(random() * remainingCells.length)];
           board[cell] = "Qu";
         }
       }
